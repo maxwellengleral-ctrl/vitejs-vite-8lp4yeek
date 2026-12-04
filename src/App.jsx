@@ -72,7 +72,7 @@ import {
 // 0. CONFIGURAÇÃO DO GOOGLE FIREBASE (NUVEM + LOGIN COM GOOGLE)
 // ============================================================================
 const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCJZE2EooD009cODDdhLhpRCWfIYXaJk_o",
+  apiKey: "AIzaSyCJZE2EooDO09cODDdhLhpRCWfIYXaJk_o",
   authDomain: "fincontrol-erp-bc167.firebaseapp.com",
   projectId: "fincontrol-erp-bc167",
   storageBucket: "fincontrol-erp-bc167.firebasestorage.app",
