@@ -135,20 +135,17 @@ const getNowHHMM = () => {
 
 const parseFirebaseConfigInput = (rawText) => {
   if (!rawText || !rawText.trim()) return null;
-  try {
-    const parsed = JSON.parse(rawText);
-    if (parsed && parsed.apiKey && parsed.projectId) return parsed;
-  } catch {
-    const match = rawText.match(/\{[\s\S]*\}/);
-    if (match) {
-      const jsonLike = match[0]
-        .replace(/\/\/.*$/gm, '')
-        .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
-        .replace(/'/g, '"')
-        .replace(/,\s*\}/g, '}');
-      const parsed = JSON.parse(jsonLike);
-      if (parsed && parsed.apiKey && parsed.projectId) return parsed;
+  const keys = ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId', 'measurementId'];
+  const extracted = {};
+  keys.forEach((k) => {
+    const regex = new RegExp(`["']?${k}["']?\\s*:\\s*["']([^"']+)["']`);
+    const match = rawText.match(regex);
+    if (match && match[1]) {
+      extracted[k] = match[1].trim();
     }
+  });
+  if (extracted.apiKey && extracted.projectId) {
+    return extracted;
   }
   return null;
 };
