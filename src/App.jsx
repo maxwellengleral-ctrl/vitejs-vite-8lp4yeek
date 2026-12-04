@@ -47,7 +47,8 @@ import {
   Cloud,
   CloudOff,
   LogIn,
-  LogOut
+  LogOut,
+  RotateCcw
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -609,8 +610,8 @@ const createDemoDB = () => {
       { id: 'rev_2', name: 'Consultoria Mensal', category: 'Renda variável', payer: 'Clientes PJ', grossAmount: 3000, discounts: 0, taxes: 450, netAmount: 2550, receiveDay: 18, periodicity: 'Mensal', readjustmentPct: 0, readjustmentMonth: 1 }
     ],
     debts: [
-      { id: 'debt_1', name: 'Financiamento Imobiliário', creditor: 'Caixa Econômica', originalAmount: 380000, currentBalance: 268000, monthlyRate: 0.78, annualRate: 9.77, cet: 10.2, installmentValue: 3250, totalInstallments: 240, paidInstallments: 68, dueDay: 10, system: 'SAC', earlyPayoffDiscount: 0 },
-      { id: 'debt_2', name: 'Financiamento Veículo', creditor: 'Banco Safra', originalAmount: 65000, currentBalance: 24800, monthlyRate: 1.49, annualRate: 19.42, cet: 21.1, installmentValue: 1620, totalInstallments: 48, paidInstallments: 31, dueDay: 20, system: 'Price', earlyPayoffDiscount: 11.5 }
+      { id: 'debt_1', name: 'Financiamento Imobiliário', creditor: 'Caixa Econômica', originalAmount: 380000, currentBalance: 268000, monthlyRate: 0.78, annualRate: 9.77, cet: 10.2, installmentValue: 3250, totalInstallments: 240, paidInstallments: 68, dueDay: 10, system: 'SAC', earlyPayoffDiscount: 0, paymentHistory: [] },
+      { id: 'debt_2', name: 'Financiamento Veículo', creditor: 'Banco Safra', originalAmount: 65000, currentBalance: 24800, monthlyRate: 1.49, annualRate: 19.42, cet: 21.1, installmentValue: 1620, totalInstallments: 48, paidInstallments: 31, dueDay: 20, system: 'Price', earlyPayoffDiscount: 11.5, paymentHistory: [] }
     ],
     budgets: [
       { category: 'Moradia', monthlyLimit: 5000 },
@@ -2370,14 +2371,27 @@ function CardsModule({ data, engine, dark, bgCard, inputCls, selectedYM, updateD
 }
 
 // ============================================================================
-// MÓDULO 7: DÍVIDAS E FINANCIAMENTOS
+// MÓDULO 7: DÍVIDAS E FINANCIAMENTOS (PARCELAS, EDIÇÃO, EXCLUSÃO E ESTORNO)
 // ============================================================================
 function DebtsModule({ data, engine, dark, bgCard, inputCls, updateDatabase, notify }) {
-  const [form, setForm] = useState({ name: '', creditor: '', currentBalance: '', monthlyRate: '', installmentValue: '', totalInstallments: '12', paidInstallments: '0' });
+  const [form, setForm] = useState({
+    name: '',
+    creditor: '',
+    currentBalance: '',
+    monthlyRate: '',
+    installmentValue: '',
+    totalInstallments: '',
+    paidInstallments: '0',
+    system: 'Price'
+  });
+  const [editingDebt, setEditingDebt] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   const addDebt = (e) => {
     e.preventDefault();
     const mRate = Number(form.monthlyRate) || 0;
+    const totalParc = Math.max(1, parseInt(form.totalInstallments, 10) || 12);
+    const paidParc = Math.max(0, Math.min(totalParc, parseInt(form.paidInstallments, 10) || 0));
     const item = {
       id: uid('debt'),
       name: form.name,
@@ -2387,30 +2401,118 @@ function DebtsModule({ data, engine, dark, bgCard, inputCls, updateDatabase, not
       monthlyRate: mRate,
       annualRate: (Math.pow(1 + mRate / 100, 12) - 1) * 100,
       installmentValue: Number(form.installmentValue) || 0,
-      totalInstallments: Number(form.totalInstallments) || 12,
-      paidInstallments: Number(form.paidInstallments) || 0,
-      system: 'Price'
+      totalInstallments: totalParc,
+      paidInstallments: paidParc,
+      system: form.system || 'Price',
+      paymentHistory: []
     };
-    updateDatabase((prev) => ({ ...prev, debts: [...prev.debts, item] }), 'ADD_DEBT', `Dívida cadastrada: ${item.name}`);
-    setForm({ name: '', creditor: '', currentBalance: '', monthlyRate: '', installmentValue: '', totalInstallments: '12', paidInstallments: '0' });
+    updateDatabase((prev) => ({ ...prev, debts: [...prev.debts, item] }), 'ADD_DEBT', `Dívida cadastrada: ${item.name} (${totalParc}x)`);
+    setForm({
+      name: '',
+      creditor: '',
+      currentBalance: '',
+      monthlyRate: '',
+      installmentValue: '',
+      totalInstallments: '',
+      paidInstallments: '0',
+      system: 'Price'
+    });
     notify('Dívida registrada!');
+  };
+
+  const handleSaveEditDebt = (e) => {
+    e.preventDefault();
+    if (!editingDebt) return;
+    const mRate = Number(editingDebt.monthlyRate) || 0;
+    const totalParc = Math.max(1, parseInt(editingDebt.totalInstallments, 10) || 1);
+    const paidParc = Math.max(0, Math.min(totalParc, parseInt(editingDebt.paidInstallments, 10) || 0));
+    updateDatabase(
+      (prev) => ({
+        ...prev,
+        debts: prev.debts.map((d) =>
+          d.id === editingDebt.id
+            ? {
+                ...editingDebt,
+                currentBalance: Number(editingDebt.currentBalance) || 0,
+                monthlyRate: mRate,
+                annualRate: (Math.pow(1 + mRate / 100, 12) - 1) * 100,
+                installmentValue: Number(editingDebt.installmentValue) || 0,
+                totalInstallments: totalParc,
+                paidInstallments: paidParc
+              }
+            : d
+        )
+      }),
+      'EDIT_DEBT',
+      `Dívida editada: ${editingDebt.name}`
+    );
+    setEditingDebt(null);
+    notify('Financiamento/Dívida atualizado!');
+  };
+
+  const handleDeleteDebt = (debt) => {
+    updateDatabase(
+      (prev) => ({ ...prev, debts: prev.debts.filter((d) => d.id !== debt.id) }),
+      'DEL_DEBT',
+      `Dívida excluída: ${debt.name}`
+    );
+    setConfirmDeleteId(null);
+    notify(`Dívida "${debt.name}" excluída!`);
   };
 
   const amortizeDebt = (debt) => {
     const step = Math.min(debt.currentBalance, debt.installmentValue || 1000);
+    if (step <= 0 && debt.paidInstallments >= debt.totalInstallments) return;
+    const paymentRecord = {
+      id: uid('dpay'),
+      date: TODAY_ISO,
+      amount: step
+    };
     updateDatabase(
       (prev) => ({
         ...prev,
         debts: prev.debts.map((d) =>
           d.id === debt.id
-            ? { ...d, currentBalance: Math.max(0, d.currentBalance - step), paidInstallments: Math.min(d.totalInstallments, d.paidInstallments + 1) }
+            ? {
+                ...d,
+                currentBalance: Math.max(0, d.currentBalance - step),
+                paidInstallments: Math.min(d.totalInstallments, d.paidInstallments + 1),
+                paymentHistory: [paymentRecord, ...(d.paymentHistory || [])]
+              }
             : d
         )
       }),
       'AMORTIZE_DEBT',
       `Amortização de ${formatBRL(step)} em ${debt.name}`
     );
-    notify(`Parcela/amortização de ${formatBRL(step)} aplicada!`);
+    notify(`Parcela/amortização de ${formatBRL(step)} registrada!`);
+  };
+
+  const reverseDebtPayment = (debt, paymentRecord = null) => {
+    const history = debt.paymentHistory || [];
+    const targetPay = paymentRecord || history[0];
+    const restoreAmount = targetPay ? Number(targetPay.amount) || 0 : Number(debt.installmentValue) || 0;
+
+    updateDatabase(
+      (prev) => ({
+        ...prev,
+        debts: prev.debts.map((d) => {
+          if (d.id !== debt.id) return d;
+          const nextHistory = targetPay
+            ? (d.paymentHistory || []).filter((p) => p.id !== targetPay.id)
+            : (d.paymentHistory || []).slice(1);
+          return {
+            ...d,
+            currentBalance: Number((d.currentBalance + restoreAmount).toFixed(2)),
+            paidInstallments: Math.max(0, (d.paidInstallments || 0) - 1),
+            paymentHistory: nextHistory
+          };
+        })
+      }),
+      'REVERSE_DEBT_PAY',
+      `Estornado pagamento de ${formatBRL(restoreAmount)} em ${debt.name}`
+    );
+    notify(`Pagamento de ${formatBRL(restoreAmount)} estornado e saldo restaurado!`);
   };
 
   const avalancheOrder = [...(data.debts || [])].sort((a, b) => b.monthlyRate - a.monthlyRate);
@@ -2420,7 +2522,7 @@ function DebtsModule({ data, engine, dark, bgCard, inputCls, updateDatabase, not
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Dívidas e Financiamentos</h1>
-        <p className="text-sm text-slate-500">Controle de saldo devedor, custo efetivo e estratégia matemática de quitação.</p>
+        <p className="text-sm text-slate-500">Controle de saldo devedor, quantidade de parcelas, estorno de pagamentos e estratégia de quitação.</p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2459,36 +2561,162 @@ function DebtsModule({ data, engine, dark, bgCard, inputCls, updateDatabase, not
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {(data.debts || []).map((d) => (
-          <div key={d.id} className={`rounded-xl border p-5 ${bgCard}`}>
-            <div className="flex justify-between items-start">
-              <div>
-                <div className="text-xs text-slate-400">{d.creditor} • {d.system}</div>
-                <div className="font-bold text-base">{d.name}</div>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-500 text-xs font-bold">{formatPct(d.monthlyRate)} a.m.</span>
+        {(data.debts || []).map((d) => {
+          const isEditing = editingDebt?.id === d.id;
+          const history = d.paymentHistory || [];
+
+          return (
+            <div key={d.id} className={`rounded-xl border p-5 ${bgCard}`}>
+              {isEditing ? (
+                <form onSubmit={handleSaveEditDebt} className="space-y-3 text-xs">
+                  <div className="font-bold text-sm">Editar Financiamento / Dívida</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block mb-1 text-slate-400">Nome da Dívida</label>
+                      <input required value={editingDebt.name} onChange={(e) => setEditingDebt({ ...editingDebt, name: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className="block mb-1 text-slate-400">Credor / Banco</label>
+                      <input required value={editingDebt.creditor} onChange={(e) => setEditingDebt({ ...editingDebt, creditor: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className="block mb-1 text-slate-400">Saldo Devedor (R$)</label>
+                      <input required type="number" step="0.01" value={editingDebt.currentBalance} onChange={(e) => setEditingDebt({ ...editingDebt, currentBalance: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className="block mb-1 text-slate-400">Valor da Parcela (R$)</label>
+                      <input required type="number" step="0.01" value={editingDebt.installmentValue} onChange={(e) => setEditingDebt({ ...editingDebt, installmentValue: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className="block mb-1 text-slate-400">Parcelas Pagas</label>
+                      <input required type="number" min="0" value={editingDebt.paidInstallments} onChange={(e) => setEditingDebt({ ...editingDebt, paidInstallments: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className="block mb-1 text-slate-400">Total de Parcelas</label>
+                      <input required type="number" min="1" max="480" value={editingDebt.totalInstallments} onChange={(e) => setEditingDebt({ ...editingDebt, totalInstallments: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className="block mb-1 text-slate-400">Taxa Juros (% a.m.)</label>
+                      <input required type="number" step="0.01" value={editingDebt.monthlyRate} onChange={(e) => setEditingDebt({ ...editingDebt, monthlyRate: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className="block mb-1 text-slate-400">Sistema</label>
+                      <select value={editingDebt.system || 'Price'} onChange={(e) => setEditingDebt({ ...editingDebt, system: e.target.value })} className={inputCls}>
+                        <option value="Price">Tabela Price</option>
+                        <option value="SAC">Tabela SAC</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={() => setEditingDebt(null)} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700">
+                      Cancelar
+                    </button>
+                    <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">
+                      Salvar Alterações
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="flex justify-between items-start gap-2">
+                    <div>
+                      <div className="text-xs text-slate-400">{d.creditor} • {d.system}</div>
+                      <div className="font-bold text-base">{d.name}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-500 text-xs font-bold">{formatPct(d.monthlyRate)} a.m.</span>
+                      <button
+                        onClick={() => setEditingDebt({ ...d })}
+                        className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-indigo-500"
+                        title="Editar parcelas e valores"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => setConfirmDeleteId(d.id)}
+                        className="p-1.5 rounded-lg hover:bg-rose-500/10 text-slate-400 hover:text-rose-500"
+                        title="Excluir dívida"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                    <div><span className="text-slate-400 block">Saldo Devedor</span><strong>{formatBRL(d.currentBalance)}</strong></div>
+                    <div><span className="text-slate-400 block">Parcela</span><strong>{formatBRL(d.installmentValue)}</strong></div>
+                    <div><span className="text-slate-400 block">Progresso</span><strong>{d.paidInstallments}/{d.totalInstallments}</strong></div>
+                  </div>
+
+                  {confirmDeleteId === d.id && (
+                    <div className="mt-3 pt-3 border-t border-slate-200/60 dark:border-slate-800 text-xs flex items-center justify-between gap-2">
+                      <span className="text-rose-500 font-medium">Excluir esta dívida?</span>
+                      <div className="flex gap-2">
+                        <button onClick={() => handleDeleteDebt(d)} className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold">Sim, excluir</button>
+                        <button onClick={() => setConfirmDeleteId(null)} className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700">Cancelar</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {history.length > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-slate-200/60 dark:border-slate-800 space-y-1 text-[11px]">
+                      <div className="text-slate-400 font-semibold">Pagamentos registrados ({history.length}):</div>
+                      {history.slice(0, 4).map((pay) => (
+                        <div key={pay.id} className="flex items-center justify-between py-0.5">
+                          <span className="text-slate-400">{formatDateBR(pay.date)} • <strong>{formatBRL(pay.amount)}</strong></span>
+                          <button
+                            onClick={() => reverseDebtPayment(d, pay)}
+                            className="inline-flex items-center gap-1 text-rose-500 hover:underline font-semibold"
+                            title="Excluir registro e estornar valor para o saldo devedor"
+                          >
+                            <Trash2 className="w-3 h-3" /> Excluir
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex flex-wrap justify-end gap-2">
+                    {d.paidInstallments > 0 && (
+                      <button
+                        onClick={() => reverseDebtPayment(d)}
+                        className="px-3 py-1.5 rounded-lg border border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 text-xs font-semibold inline-flex items-center gap-1"
+                        title="Desfazer último pagamento e devolver parcela ao saldo"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Estornar Parcela
+                      </button>
+                    )}
+                    <button onClick={() => amortizeDebt(d)} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">
+                      Registrar Pagamento / Amortizar
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
-            <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
-              <div><span className="text-slate-400 block">Saldo Devedor</span><strong>{formatBRL(d.currentBalance)}</strong></div>
-              <div><span className="text-slate-400 block">Parcela</span><strong>{formatBRL(d.installmentValue)}</strong></div>
-              <div><span className="text-slate-400 block">Progresso</span><strong>{d.paidInstallments}/{d.totalInstallments}</strong></div>
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button onClick={() => amortizeDebt(d)} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">
-                Registrar Pagamento / Amortizar
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      <form onSubmit={addDebt} className={`rounded-xl border p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 ${bgCard}`}>
-        <input required placeholder="Nome da Dívida" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
-        <input required placeholder="Credor" value={form.creditor} onChange={(e) => setForm({ ...form, creditor: e.target.value })} className={inputCls} />
-        <input required type="number" placeholder="Saldo Devedor" value={form.currentBalance} onChange={(e) => setForm({ ...form, currentBalance: e.target.value })} className={inputCls} />
-        <input required type="number" step="0.01" placeholder="Taxa % a.m." value={form.monthlyRate} onChange={(e) => setForm({ ...form, monthlyRate: e.target.value })} className={inputCls} />
-        <input required type="number" placeholder="Valor Parcela" value={form.installmentValue} onChange={(e) => setForm({ ...form, installmentValue: e.target.value })} className={inputCls} />
-        <button type="submit" className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold">+ Dívida</button>
+      <form onSubmit={addDebt} className={`rounded-xl border p-5 space-y-3 ${bgCard}`}>
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-400">Cadastrar Nova Dívida ou Financiamento</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <input required placeholder="Nome da Dívida (ex: Apartamento)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
+          <input required placeholder="Credor / Banco (ex: Caixa)" value={form.creditor} onChange={(e) => setForm({ ...form, creditor: e.target.value })} className={inputCls} />
+          <input required type="number" step="0.01" placeholder="Saldo Devedor Atual (R$)" value={form.currentBalance} onChange={(e) => setForm({ ...form, currentBalance: e.target.value })} className={inputCls} />
+          <input required type="number" step="0.01" placeholder="Valor da Parcela (R$)" value={form.installmentValue} onChange={(e) => setForm({ ...form, installmentValue: e.target.value })} className={inputCls} />
+          <input required type="number" min="1" max="480" placeholder="Total de Parcelas (ex: 360)" value={form.totalInstallments} onChange={(e) => setForm({ ...form, totalInstallments: e.target.value })} className={inputCls} />
+          <input type="number" min="0" max="480" placeholder="Parcelas Já Pagas (ex: 0)" value={form.paidInstallments} onChange={(e) => setForm({ ...form, paidInstallments: e.target.value })} className={inputCls} />
+          <input required type="number" step="0.01" placeholder="Taxa Juros % a.m. (ex: 0.85)" value={form.monthlyRate} onChange={(e) => setForm({ ...form, monthlyRate: e.target.value })} className={inputCls} />
+          <div className="flex gap-2">
+            <select value={form.system} onChange={(e) => setForm({ ...form, system: e.target.value })} className={inputCls}>
+              <option value="Price">Price</option>
+              <option value="SAC">SAC</option>
+            </select>
+            <button type="submit" className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">
+              + Dívida
+            </button>
+          </div>
+        </div>
       </form>
     </div>
   );
@@ -3831,7 +4059,18 @@ function TransactionModal({ data, dark, inputCls, initialType, editing, onClose,
           </div>
           <div>
             <label className="block mb-1 font-medium">Conta Bancária</label>
-            <select value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value, cardId: '' })} className={inputCls}>
+            <select
+              value={form.accountId}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  accountId: e.target.value,
+                  cardId: '',
+                  paymentMethod: e.target.value ? 'PIX' : form.paymentMethod
+                })
+              }
+              className={inputCls}
+            >
               <option value="">— Nenhuma (Cartão) —</option>
               {(data.accounts || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
@@ -3839,7 +4078,20 @@ function TransactionModal({ data, dark, inputCls, initialType, editing, onClose,
           {form.type === 'expense' && (
             <div>
               <label className="block mb-1 font-medium">Cartão de Crédito (Opcional)</label>
-              <select value={form.cardId} onChange={(e) => setForm({ ...form, cardId: e.target.value, paymentMethod: e.target.value ? 'Cartão de Crédito' : 'PIX' })} className={inputCls}>
+              <select
+                value={form.cardId}
+                onChange={(e) => {
+                  const chosenCard = e.target.value;
+                  setForm({
+                    ...form,
+                    cardId: chosenCard,
+                    accountId: chosenCard ? '' : data.accounts?.[0]?.id || '',
+                    paymentMethod: chosenCard ? 'Cartão de Crédito' : 'PIX',
+                    status: chosenCard ? 'Pendente' : 'Pago'
+                  });
+                }}
+                className={inputCls}
+              >
                 <option value="">— Sem Cartão —</option>
                 {(data.cards || []).map((c) => <option key={c.id} value={c.id}>{c.name} (Fecha dia {c.closingDay})</option>)}
               </select>
